@@ -1,0 +1,459 @@
+==============================================================
+PACKET TRACER CAMPUS/BRANCH LAB JOURNEY
+All labs in one file
+==============================================================
+
+HOW TO USE EACH LAB
+-------------------
+1. PREDICT   Write down what you expect before typing commands.
+2. CONFIGURE Apply the commands shown.
+3. VERIFY    Run the show commands and test with ping/traceroute.
+4. BREAK IT  Introduce the listed fault, then fix it using only show commands.
+5. EXPLAIN   Write two sentences on why it works, in your own words.
+
+Tip: use Simulation mode (stopwatch icon, bottom right) and filter on
+ARP, ICMP, DHCP or OSPF to watch packets move.
+Save a checkpoint after each lab, e.g. lab03-stp.pkt.
+
+
+==============================================================
+TOPOLOGY REFERENCE (build this first)
+==============================================================
+
+DEVICES
+  R-HQ        ISR4331        HQ edge router, NAT, OSPF
+  R-BR        ISR4331        Branch router
+  R-ISP       ISR4331        Simulated internet
+  CORE        3650-24PS      HQ L3 core / distribution
+  ACC1, ACC2  2960-24TT      HQ access switches
+  SW-BR       2960-24TT      Branch switch
+  AP-HQ       AccessPoint-PT HQ Wi-Fi
+  SRV1        Server-PT      DHCP, DNS, HTTP (VLAN 40)
+  PC1, PC2    PC-PT          on ACC1
+  PC3, Guest  PC-PT          on ACC2
+  BR-PC1/2    PC-PT          on SW-BR
+
+CABLING
+  CORE Gi1/0/1  - ACC1 Gi0/1     trunk
+  CORE Gi1/0/2  - ACC2 Gi0/1     trunk
+  ACC1 Gi0/2    - ACC2 Gi0/2     redundant trunk (STP loop)
+  CORE Gi1/0/3  - R-HQ Gi0/0/0   routed link
+  CORE Gi1/0/4  - SRV1           access, VLAN 40
+  R-HQ Gi0/0/1  - R-ISP Gi0/0/0
+  R-BR Gi0/0/1  - R-ISP Gi0/0/1
+  R-BR Gi0/0/0  - SW-BR Gi0/1
+  AP-HQ         - ACC2 Fa0/10
+
+VLANS (HQ)
+  VLAN  NAME     SUBNET          GATEWAY
+  10    STAFF    10.10.10.0/24   10.10.10.1
+  20    GUEST    10.10.20.0/24   10.10.20.1
+  30    VOICE    10.10.30.0/24   10.10.30.1
+  40    SERVERS  10.10.40.0/24   10.10.40.1
+  99    MGMT     10.10.99.0/24   10.10.99.1
+
+POINT-TO-POINT AND WAN
+  CORE - R-HQ        10.10.0.0/30     CORE .1, R-HQ .2
+  R-HQ - R-ISP       203.0.113.0/30   R-HQ .1, ISP .2
+  R-BR - R-ISP       198.51.100.0/30  R-BR .1, ISP .2
+  Branch LAN         10.20.10.0/24    gateway 10.20.10.1 (R-BR)
+  ISP loopback       8.8.8.8/32       on R-ISP
+  SRV1 static        10.10.40.10/24
+
+BASELINE ON EVERY DEVICE
+  hostname <NAME>
+  no ip domain-lookup
+  enable secret Cisco123!
+  service password-encryption
+  banner motd # Authorized access only #
+  line console 0
+   password cisco
+   login
+   logging synchronous
+  line vty 0 4
+   login local
+   transport input ssh
+  username admin secret Cisco123!
+  ip domain-name lab.local
+  crypto key generate rsa modulus 2048
+  ip ssh version 2
+
+  Save often: copy running-config startup-config  (or wr)
+
+
+==============================================================
+LAB 1: BASICS AND LAYER 2 BEHAVIOR
+==============================================================
+Concepts: MAC learning, ARP, broadcast vs collision domains.
+
+Steps
+  - Temporarily place PC1 and PC2 on ACC1 in default VLAN 1 with
+    192.168.1.0/24 addresses.
+  - In Simulation mode, ping PC1 to PC2. Watch the ARP broadcast,
+    then the unicast reply.
+
+Verify
+  show mac address-table
+  show interfaces status
+  arp -a                (on the PC command prompt)
+
+Break it
+  Shut down the PC2 port and clear the MAC table:
+    clear mac address-table dynamic
+  Predict what the switch does with frames for an unknown unicast.
+
+
+==============================================================
+LAB 2: VLANS AND TRUNKS
+==============================================================
+Concepts: segmentation, 802.1Q tagging, native VLAN, management VLAN.
+
+Config (on each switch)
+  vlan 10
+   name STAFF
+  vlan 20
+   name GUEST
+  vlan 30
+   name VOICE
+  vlan 40
+   name SERVERS
+  vlan 99
+   name MGMT
+  !
+  interface range fa0/1-8
+   switchport mode access
+   switchport access vlan 10
+  !
+  interface gi0/1
+   switchport mode trunk
+   switchport trunk native vlan 99
+   switchport trunk allowed vlan 10,20,30,40,99
+
+Verify
+  show vlan brief
+  show interfaces trunk
+  PC1 (VLAN 10) must NOT yet ping Guest (VLAN 20). That is expected.
+
+Break it
+  Make the native VLAN differ on each end of a trunk. Watch the CDP
+  native VLAN mismatch messages and explain them.
+
+
+==============================================================
+LAB 3: SPANNING TREE
+==============================================================
+Concepts: root bridge election, port roles, PortFast, BPDU Guard.
+
+Steps
+  - With the redundant ACC1-ACC2 link connected, run
+    show spanning-tree vlan 10 on all three switches.
+    Identify the root, then find the blocked port.
+  - Force CORE to be root:
+      spanning-tree vlan 1,10,20,30,40,99 root primary
+  - Switch to rapid PVST:
+      spanning-tree mode rapid-pvst
+  - Edge ports:
+      interface range fa0/1-8
+       spanning-tree portfast
+       spanning-tree bpduguard enable
+
+Verify
+  show spanning-tree
+  show spanning-tree summary
+
+Break it
+  Shut the CORE-ACC1 link and time the failover. Compare PVST and
+  rapid PVST.
+
+
+==============================================================
+LAB 4: ETHERCHANNEL
+==============================================================
+Concepts: link aggregation, LACP vs static, STP interaction.
+
+Steps
+  - Add a second cable between CORE (Gi1/0/5) and ACC1 (Gi0/3).
+  - On ACC1:
+      interface range gi0/1, gi0/3
+       channel-group 1 mode active
+      interface port-channel 1
+       switchport mode trunk
+       switchport trunk native vlan 99
+  - On CORE, do the same with its two member ports.
+
+Verify
+  show etherchannel summary     (look for SU flags)
+  show spanning-tree            (one logical port)
+
+Break it
+  Set both sides to "mode passive". Explain why it never forms.
+
+
+==============================================================
+LAB 5: INTER-VLAN ROUTING WITH SVIs
+==============================================================
+Concepts: router-on-a-stick vs Layer 3 switching, default gateway.
+
+Config (CORE)
+  ip routing
+  interface vlan 10
+   ip address 10.10.10.1 255.255.255.0
+   no shutdown
+  interface vlan 20
+   ip address 10.10.20.1 255.255.255.0
+   no shutdown
+  interface vlan 30
+   ip address 10.10.30.1 255.255.255.0
+   no shutdown
+  interface vlan 40
+   ip address 10.10.40.1 255.255.255.0
+   no shutdown
+  interface vlan 99
+   ip address 10.10.99.1 255.255.255.0
+   no shutdown
+  interface gi1/0/3
+   no switchport
+   ip address 10.10.0.1 255.255.255.252
+   no shutdown
+
+Verify
+  show ip route
+  show ip interface brief
+  Ping across VLANs.
+
+Stretch
+  Rebuild the same thing as router-on-a-stick on a temporary router
+  using subinterfaces (encapsulation dot1Q 10) and compare.
+
+Break it
+  Delete VLAN 20 from the trunk allowed list. Observe which hosts
+  lose connectivity and why.
+
+
+==============================================================
+LAB 6: DHCP, DNS AND RELAY
+==============================================================
+Concepts: DORA, scopes, helper address, DNS resolution.
+
+Steps
+  - On SRV1 configure DHCP pools for VLANs 10 and 20 (gateway = SVI
+    address, DNS = 10.10.40.10).
+  - On SRV1 add a DNS record: www.lab.local -> 10.10.40.10.
+  - On each client SVI on CORE:
+      ip helper-address 10.10.40.10
+  - Set PCs to DHCP. In Simulation mode filter on DHCP and watch
+    Discover, Offer, Request, Ack.
+  - Branch: configure a local pool on R-BR instead:
+      ip dhcp excluded-address 10.20.10.1 10.20.10.10
+      ip dhcp pool BRANCH
+       network 10.20.10.0 255.255.255.0
+       default-router 10.20.10.1
+       dns-server 10.10.40.10
+
+Verify
+  ipconfig /all           (on PCs)
+  nslookup www.lab.local
+  Open http://www.lab.local in the PC browser.
+  show ip dhcp binding    (on R-BR)
+
+Break it
+  Remove the helper address on VLAN 20. Predict the symptom before
+  testing (169.254.x.x APIPA address).
+
+
+==============================================================
+LAB 7: OSPF
+==============================================================
+Concepts: neighbors, areas, router IDs, passive interfaces,
+default route.
+
+Config (CORE)
+  router ospf 1
+   router-id 1.1.1.1
+   passive-interface default
+   no passive-interface gi1/0/3
+   network 10.10.0.0 0.0.255.255 area 0
+
+Config (R-HQ)
+  router ospf 1
+   router-id 2.2.2.2
+   network 10.10.0.0 0.0.0.3 area 0
+   default-information originate
+  ip route 0.0.0.0 0.0.0.0 203.0.113.2
+
+On R-ISP add static routes back to both sites:
+  ip route 10.10.0.0 255.255.0.0 203.0.113.1
+  ip route 10.20.10.0 255.255.255.0 198.51.100.1
+  interface loopback0
+   ip address 8.8.8.8 255.255.255.255
+
+Verify
+  show ip ospf neighbor
+  show ip ospf interface brief
+  show ip route ospf
+  traceroute 8.8.8.8     (from PC1)
+
+Break it
+  Put a mismatched hello timer on one side of CORE-R-HQ and read
+  debug ip ospf adj. Remember to run: undebug all
+
+
+==============================================================
+LAB 8: NAT / PAT
+==============================================================
+Concepts: inside/outside, overload, translation table.
+
+Config (R-HQ)
+  access-list 1 permit 10.10.0.0 0.0.255.255
+  interface gi0/0/0
+   ip nat inside
+  interface gi0/0/1
+   ip nat outside
+  ip nat inside source list 1 interface gi0/0/1 overload
+
+Static NAT so the outside can reach SRV1's web page:
+  ip nat inside source static tcp 10.10.40.10 80 203.0.113.1 80
+
+Verify
+  Ping 8.8.8.8 from PC1 and PC3.
+  show ip nat translations    (compare before and after)
+  show ip nat statistics
+
+Break it
+  Swap inside and outside on one interface. Describe what the
+  translation table shows.
+
+
+==============================================================
+LAB 9: ACCESS CONTROL LISTS
+==============================================================
+Concepts: standard vs extended, placement, implicit deny,
+wildcard masks.
+
+Policy (on CORE)
+  - Guests (VLAN 20) reach the internet and DNS/DHCP only, and
+    cannot reach any internal VLAN.
+  - Staff can reach servers.
+  - Only the MGMT VLAN can SSH to network devices.
+
+Config
+  ip access-list extended GUEST-IN
+   permit udp any host 10.10.40.10 eq 53
+   permit udp any any eq 67
+   deny ip 10.10.20.0 0.0.0.255 10.10.0.0 0.0.255.255
+   permit ip any any
+  interface vlan 20
+   ip access-group GUEST-IN in
+
+  ip access-list standard VTY-MGMT
+   permit 10.10.99.0 0.0.0.255
+  line vty 0 4
+   access-class VTY-MGMT in
+
+Verify
+  show access-lists        (watch the hit counters)
+  Test from the Guest PC and from a staff PC.
+
+Break it
+  Move the deny below "permit ip any any". Explain why the
+  counters never increment.
+
+
+==============================================================
+LAB 10: LAYER 2 SECURITY AND BRANCH CONNECTIVITY
+==============================================================
+Concepts: port security, DHCP snooping, GRE tunnel.
+
+Port security (access ports on ACC1, ACC2)
+  interface range fa0/1-8
+   switchport port-security
+   switchport port-security maximum 2
+   switchport port-security violation restrict
+   switchport port-security mac-address sticky
+
+DHCP snooping (ACC1, ACC2)
+  ip dhcp snooping
+  ip dhcp snooping vlan 10,20
+  interface gi0/1
+   ip dhcp snooping trust
+
+Unused ports
+  Shut them down and move them to an unused VLAN.
+
+GRE tunnel R-HQ to R-BR over the ISP
+  R-HQ:
+   interface tunnel 0
+    ip address 172.16.0.1 255.255.255.252
+    tunnel source gi0/0/1
+    tunnel destination 198.51.100.1
+  R-BR:
+   interface tunnel 0
+    ip address 172.16.0.2 255.255.255.252
+    tunnel source gi0/0/1
+    tunnel destination 203.0.113.1
+  Advertise tunnel and LAN networks in OSPF, and exclude tunnel
+  traffic from NAT if needed.
+
+Verify
+  show port-security interface fa0/1
+  show ip dhcp snooping
+  show interfaces tunnel 0
+  BR-PC1 can reach SRV1 at 10.10.40.10.
+
+Break it
+  Attach a rogue DHCP server (another Server-PT) to a staff port and
+  see whether snooping blocks it.
+
+
+==============================================================
+CAPSTONE TROUBLESHOOTING CHALLENGE
+==============================================================
+Have a friend (or ask Claude) introduce 3 to 5 faults into your
+finished topology, for example: wrong VLAN on a port, mismatched
+native VLAN, missing helper address, bad wildcard mask, swapped NAT
+direction.
+
+Method
+  1. Define the symptom precisely (who cannot reach what).
+  2. Layer 1/2: show ip interface brief, show interfaces status,
+     show vlan brief, show interfaces trunk.
+  3. Layer 3: addressing, gateway, show ip route, step-by-step ping.
+  4. Services and policy: DHCP, DNS, NAT, ACLs.
+  5. Change ONE thing at a time and retest.
+
+
+==============================================================
+SUGGESTED SCHEDULE
+==============================================================
+  Week 1   Build + Labs 1, 2     Switching fundamentals
+  Week 2   Labs 3, 4, 5          Redundancy and inter-VLAN routing
+  Week 3   Labs 6, 7             Services and dynamic routing
+  Week 4   Labs 8, 9, 10 + capstone   Edge, security, troubleshooting
+
+
+==============================================================
+VERIFICATION COMMAND CHEAT SHEET
+==============================================================
+Layer 2
+  show vlan brief
+  show interfaces trunk
+  show mac address-table
+  show spanning-tree
+  show etherchannel summary
+Layer 3
+  show ip interface brief
+  show ip route
+  show ip ospf neighbor
+  show ip protocols
+Services and edge
+  show ip dhcp binding
+  show ip nat translations
+  show access-lists
+General
+  show running-config | section <keyword>
+  show cdp neighbors detail
+  ping / traceroute
+
+Note: some Packet Tracer features (full DAI, some IPsec options)
+behave differently from real hardware. If a command is missing,
+use "?" help before assuming you mistyped it.
