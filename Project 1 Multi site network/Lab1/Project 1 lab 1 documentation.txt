@@ -1,0 +1,18 @@
+Project 1 lab1 multi layer network
+
+In this lab I am going to see how a switch learns MAC addresses
+
+My predictions is that when I ping the computer the it is going to be a successful connection between the two computers, 
+I think that because the mac address is empty that the first packet may not get sent directly to the computer since when a computer connects to a switch for a first time it floods the mac address with packets
+
+
+Lessons learned  my prediction was true that both PC1 and PC2 flooded the ACC1 switch with packets due to the fact that is was the first time that the PCs communicated with the ACC1 Switch 
+
+
+
+commands used
+ 
+ping
+show mac address-table
+show interfaces status
+arp -a              (on the PC, not the switch)
