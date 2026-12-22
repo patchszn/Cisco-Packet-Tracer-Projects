@@ -1,0 +1,21 @@
+Project 1 Lab 2 Multi site network 
+
+For this lab my goal is to split one physical network into separate broadcast domains, then carry them across a single link with 802.1Q tagging
+
+My hypothesis is that I think that PC1 and PC3 will be able to communicate with each other since they are both on the same network
+
+As I was doing this lab is had trouble getting PC1 and PC3 to ping each other. I then checked the ip interfaces and discovered that Gi0/1 was still an access port in the default Vlan and discovered that trunk ports don't show in Vlan Brief. I switch Gi0/1 to a trunk port and it then pinged PC1 to PC3 and it successfully worked.
+
+conclusion
+
+I discovered that a trunk port carries multiple VLANS simultaneously whereas an access port carries traffic for a single VLAN 
+Also it matter for native VLANs to match on both ends so that the endpoints can connect with each other.  
+
+
+Devices Used
+ACC1 
+ACC2
+ PC1
+PC2
+PC3
+Guest
